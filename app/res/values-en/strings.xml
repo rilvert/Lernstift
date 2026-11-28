@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="launcher_help">Start the drawing overlay and open another app. Tap the hand icon to use that app while your handwriting stays visible.</string>
+    <string name="launcher_help">Start the drawing overlay and open RemNote. Tap the hand icon to use RemNote while your handwriting stays visible.</string>
     <string name="start_overlay">Start drawing overlay</string>
     <string name="allow_overlay">Allow drawing over apps</string>
     <string name="switch_language">Switch to German</string>
@@ -25,4 +25,10 @@
     <string name="notification_channel">Drawing overlay</string>
     <string name="notification_title">Lernstift is active</string>
     <string name="notification_close">Close</string>
+    <string name="boox_pen">BOOX fast stylus</string>
+    <string name="boox_pen_unavailable">BOOX acceleration is unavailable here. The lightning toggle was turned off.</string>
+    <string name="pixel_eraser">Pixel eraser</string>
+    <string name="stroke_eraser">Whole strokes</string>
+    <string name="eraser_width">Eraser width</string>
+    <string name="eraser_width_value">Eraser width %1$d</string>
 </resources>

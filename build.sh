@@ -17,16 +17,53 @@ work_dir="$(mktemp -d .build/package.XXXXXXXX)"
 trap 'rm -rf -- "$work_dir"' EXIT
 mkdir "$work_dir/classes" "$work_dir/dex" "$work_dir/generated"
 
+mkdir -p .build/dependencies "$work_dir/lib"
+dependencies=()
+while read -r hash repository path; do
+    [[ -n "$hash" && "$hash" != \#* ]] || continue
+    name="${path##*/}"
+    cached="$PWD/.build/dependencies/$name"
+    if [[ ! -f "$cached" ]] || ! sha256sum --check --status <<< "$hash  $cached"; then
+        case "$repository" in
+            # The BOOX repository uses legacy TLS parameters. The lock file pins the artifact hash.
+            boox) url=https://repo.boox.com/repository/maven-public; tls=(--ciphers 'DEFAULT@SECLEVEL=1') ;;
+            central) url=https://repo.maven.apache.org/maven2; tls=() ;;
+            *) exit 1 ;;
+        esac
+        download="$work_dir/$name"
+        curl --proto '=https' --fail --silent --show-error --location --max-time 60 \
+            "${tls[@]}" "$url/$path" -o "$download"
+        sha256sum --check <<< "$hash  $download"
+        mv -- "$download" "$cached"
+    fi
+    if [[ "$name" == *.aar ]]; then
+        extracted="$PWD/$work_dir/${name%.aar}"
+        mkdir "$extracted"
+        (cd "$extracted" && jar xf "$cached" classes.jar jni)
+        dependencies+=("$extracted/classes.jar")
+        if [[ -d "$extracted/jni" ]]; then
+            cp -Rn "$extracted/jni/." "$work_dir/lib/"
+        fi
+    else
+        dependencies+=("$cached")
+    fi
+done < tools/boox-dependencies.txt
+classpath="$platform"
+for dependency in "${dependencies[@]}"; do
+    classpath="$classpath:$dependency"
+done
+
 "$tools/aapt2" compile --dir app/res -o "$work_dir/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest app/AndroidManifest.xml \
     --java "$work_dir/generated" -o "$work_dir/unsigned.apk" "$work_dir/resources.zip"
-javac --release 8 -encoding UTF-8 -classpath "$platform" \
+javac --release 8 -encoding UTF-8 -classpath "$classpath" \
     -d "$work_dir/classes" app/java/de/lernstift/*.java "$work_dir/generated/de/lernstift/overlay/R.java"
 jar --create --file "$work_dir/classes.jar" -C "$work_dir/classes" .
 "$tools/d8" --lib "$platform" --min-api 31 --release \
-    --output "$work_dir/dex" "$work_dir/classes.jar"
+    --output "$work_dir/dex" "$work_dir/classes.jar" "${dependencies[@]}"
 apk="$PWD/$work_dir/unsigned.apk"
-(cd "$work_dir/dex" && "$tools/aapt" add "$apk" classes.dex)
+(cd "$work_dir/dex" && "$tools/aapt" add "$apk" classes*.dex)
+(cd "$work_dir" && "$tools/aapt" add "$apk" lib/*/*.so)
 "$tools/zipalign" -f 4 "$apk" "$work_dir/aligned.apk"
 
 key=.build/local-signing.p12

@@ -5,8 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.res.ColorStateList;
@@ -19,6 +21,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -41,6 +44,7 @@ public final class OverlayService extends Service {
     private static final String CHANNEL = "drawing";
     private static final String STOP = "de.lernstift.overlay.STOP";
     private static final int DRAWING_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+    private static final int INK_FLAGS = DRAWING_FLAGS | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
     private static final int[][] BUTTON_STATES = {{android.R.attr.state_selected}, {}};
     private static final ColorStateList BUTTON_BACKGROUND =
             new ColorStateList(BUTTON_STATES, new int[]{Color.BLACK, Color.TRANSPARENT});
@@ -53,6 +57,14 @@ public final class OverlayService extends Service {
                     updateLanguage();
                 }
             };
+    private final Runnable syncBooxPen = this::updateBooxPen;
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            screenAwake = Intent.ACTION_SCREEN_ON.equals(intent.getAction());
+            updateBooxPen();
+        }
+    };
     private Context localized;
     private WindowManager windows;
     private InkView ink;
@@ -60,6 +72,7 @@ public final class OverlayService extends Service {
     private LinearLayout toolbarRows;
     private final List<ImageButton> toolbarButtons = new ArrayList<>();
     private PenSettingsView penSettings;
+    private EraserSettingsView eraserSettings;
     private boolean toolbarAdded;
     private WindowManager.LayoutParams inkParams;
     private float passthroughOpacity;
@@ -67,10 +80,15 @@ public final class OverlayService extends Service {
     private ImageButton eraseButton;
     private ImageButton useButton;
     private ImageButton penOnlyButton;
+    private ImageButton booxButton;
     private ImageButton visibilityButton;
     private ImageButton paperButton;
     private boolean inkVisible = true;
     private boolean whitePaper;
+    private boolean screenAwake;
+    private boolean screenReceiverRegistered;
+    private BooxPen booxPen;
+    private boolean booxEnabled;
     private Mode mode;
 
     private enum Mode { DRAW, ERASE, USE, PEN_ONLY }
@@ -110,6 +128,13 @@ public final class OverlayService extends Service {
     @Override
     public void onDestroy() {
         AppLanguage.preferences(this).unregisterOnSharedPreferenceChangeListener(languageListener);
+        if (screenReceiverRegistered) {
+            unregisterReceiver(screenReceiver);
+        }
+        if (booxPen != null) {
+            ink.removeCallbacks(syncBooxPen);
+            booxPen.stop();
+        }
         if (toolbarAdded) {
             windows.removeViewImmediate(toolbar);
         }
@@ -127,7 +152,7 @@ public final class OverlayService extends Service {
         inkParams = overlayParams(full, full);
         // Android checks the opacity of the entire window, including clear pixels.
         passthroughOpacity = getSystemService(InputManager.class).getMaximumObscuringOpacityForTouch();
-        inkParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        inkParams.flags = INK_FLAGS | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         inkParams.alpha = passthroughOpacity;
         windows.addView(drawingSurface, inkParams);
         ink = drawingSurface;
@@ -149,6 +174,10 @@ public final class OverlayService extends Service {
         penSettings = new PenSettingsView(this, ink, localized);
         penSettings.setVisibility(View.GONE);
         toolbar.addView(penSettings, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        eraserSettings = new EraserSettingsView(this, ink, localized);
+        eraserSettings.setVisibility(View.GONE);
+        toolbar.addView(eraserSettings, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         int wrap = WindowManager.LayoutParams.WRAP_CONTENT;
@@ -206,24 +235,46 @@ public final class OverlayService extends Service {
             }
         });
         drawButton = addButton(R.drawable.ic_pen, R.string.draw, view -> setMode(Mode.DRAW));
-        drawButton.setOnLongClickListener(view -> {
-            int visibility = penSettings.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE;
-            penSettings.setVisibility(visibility);
-            return true;
-        });
+        drawButton.setOnLongClickListener(view -> toggleToolSettings(penSettings));
         eraseButton = addButton(R.drawable.ic_eraser, R.string.erase, view -> setMode(Mode.ERASE));
+        eraseButton.setOnLongClickListener(view -> toggleToolSettings(eraserSettings));
         useButton = addButton(R.drawable.ic_touch, R.string.interact, view -> setMode(Mode.USE));
         penOnlyButton = addButton(R.drawable.ic_pen_only, R.string.pen_only, view -> setMode(Mode.PEN_ONLY));
+        if (BooxPen.isBoox()) {
+            booxPen = new BooxPen(ink, () -> {
+                setBooxEnabled(false);
+                Toast.makeText(this, localized.getText(R.string.boox_pen_unavailable),
+                        Toast.LENGTH_LONG).show();
+            });
+            booxButton = addButton(R.drawable.ic_boox_pen, R.string.boox_pen,
+                    view -> setBooxEnabled(!booxEnabled));
+            toolbar.getViewTreeObserver().addOnGlobalLayoutListener(this::updateBooxPen);
+            ink.addOnLayoutChangeListener((view, left, top, right, bottom,
+                    oldLeft, oldTop, oldRight, oldBottom) -> updateBooxPen());
+        }
         visibilityButton = addButton(R.drawable.ic_eye, R.string.hide_ink,
                 view -> setInkVisible(!inkVisible));
         paperButton = addButton(R.drawable.ic_paper, R.string.show_paper,
                 view -> togglePaper());
-        addButton(R.drawable.ic_clear, R.string.clear_canvas, view -> ink.clear());
+        addButton(R.drawable.ic_clear, R.string.clear_canvas, view -> {
+            if (booxEnabled) {
+                booxPen.stop();
+                scheduleBooxPen();
+            }
+            ink.clear();
+        });
         addButton(R.drawable.ic_close, R.string.close_canvas, view -> stopSelf());
 
         layoutToolbar(getResources().getConfiguration());
         windows.addView(toolbar, barParams);
         toolbarAdded = true;
+        if (booxPen != null) {
+            screenAwake = getSystemService(PowerManager.class).isInteractive();
+            IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            registerReceiver(screenReceiver, filter);
+            screenReceiverRegistered = true;
+        }
         setMode(Mode.USE);
     }
 
@@ -236,7 +287,7 @@ public final class OverlayService extends Service {
             }
         }
         if (collapsed) {
-            penSettings.setVisibility(View.GONE);
+            hideToolSettings();
         }
         handle.setSelected(collapsed);
         labelButton(handle, collapsed ? R.string.expand_toolbar : R.string.collapse_toolbar);
@@ -259,13 +310,18 @@ public final class OverlayService extends Service {
         params.x = Math.max(-halfWidth, Math.min(halfWidth, x));
         params.y = Math.max(0, Math.min(maxY, y));
         windows.updateViewLayout(toolbar, params);
+        scheduleBooxPen();
     }
 
     @Override
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         if (toolbarAdded) {
+            if (booxEnabled) {
+                booxPen.stop();
+            }
             layoutToolbar(configuration);
+            scheduleBooxPen();
         }
     }
 
@@ -292,12 +348,29 @@ public final class OverlayService extends Service {
         if (mode != Mode.USE) {
             inkVisible = true;
         }
-        penSettings.setVisibility(View.GONE);
+        hideToolSettings();
         updateCanvas();
         drawButton.setSelected(mode == Mode.DRAW);
         eraseButton.setSelected(mode == Mode.ERASE);
         useButton.setSelected(mode == Mode.USE);
         penOnlyButton.setSelected(mode == Mode.PEN_ONLY);
+    }
+
+    private boolean toggleToolSettings(View settings) {
+        boolean open = settings.getVisibility() != View.VISIBLE;
+        hideToolSettings();
+        if (open) {
+            settings.setVisibility(View.VISIBLE);
+            updateBooxPen();
+        } else {
+            scheduleBooxPen();
+        }
+        return true;
+    }
+
+    private void hideToolSettings() {
+        penSettings.setVisibility(View.GONE);
+        eraserSettings.setVisibility(View.GONE);
     }
 
     private void setInkVisible(boolean visible) {
@@ -325,21 +398,61 @@ public final class OverlayService extends Service {
         ink.endStroke();
         ink.setEraserSelected(mode == Mode.ERASE);
         ink.setTouchInput(inkVisible && drawing, mode == Mode.PEN_ONLY);
+        if (booxPen != null && !canUseBooxPen()) {
+            booxPen.stop();
+        }
         ink.setBackgroundColor(paperVisible ? Color.WHITE : Color.TRANSPARENT);
         ink.setVisibility(inkVisible ? View.VISIBLE : View.INVISIBLE);
-        inkParams.flags = DRAWING_FLAGS;
+        inkParams.flags = INK_FLAGS;
         inkParams.alpha = 1f;
         if (touchThrough) {
             inkParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             inkParams.alpha = passthroughOpacity;
         }
         windows.updateViewLayout(ink, inkParams);
+        scheduleBooxPen();
 
         visibilityButton.setImageResource(inkVisible ? R.drawable.ic_eye : R.drawable.ic_eye_off);
         visibilityButton.setSelected(!inkVisible);
         labelButton(visibilityButton, inkVisible ? R.string.hide_ink : R.string.show_ink);
         paperButton.setSelected(paperVisible);
         labelButton(paperButton, paperVisible ? R.string.hide_paper : R.string.show_paper);
+    }
+
+    private void setBooxEnabled(boolean enabled) {
+        booxEnabled = enabled;
+        booxButton.setSelected(enabled);
+        if (enabled) {
+            scheduleBooxPen();
+        } else {
+            ink.removeCallbacks(syncBooxPen);
+            booxPen.stop();
+        }
+    }
+
+    private boolean canUseBooxPen() {
+        return booxEnabled && inkVisible && screenAwake
+                && (mode == Mode.DRAW || mode == Mode.PEN_ONLY)
+                && penSettings.getVisibility() != View.VISIBLE
+                && eraserSettings.getVisibility() != View.VISIBLE;
+    }
+
+    private void scheduleBooxPen() {
+        if (canUseBooxPen()) {
+            ink.removeCallbacks(syncBooxPen);
+            ink.post(syncBooxPen);
+        }
+    }
+
+    private void updateBooxPen() {
+        if (booxPen == null || !toolbarAdded) {
+            return;
+        }
+        if (canUseBooxPen()) {
+            booxPen.updateBounds(toolbar);
+        } else {
+            booxPen.stop();
+        }
     }
 
     private WindowManager.LayoutParams overlayParams(int width, int height) {
@@ -380,6 +493,7 @@ public final class OverlayService extends Service {
                 labelButton(button, (int) button.getTag());
             }
             penSettings.updateLanguage(localized);
+            eraserSettings.updateLanguage(localized);
             showNotification();
         }
     }

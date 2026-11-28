@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Lernstift</string>
-    <string name="launcher_help">Starte die Schreibfläche und öffne eine andere App. Tippe auf das Handsymbol, um die App mit sichtbarer Handschrift zu bedienen.</string>
+    <string name="launcher_help">Starte die Schreibfläche und öffne RemNote. Tippe auf das Handsymbol, um RemNote mit sichtbarer Handschrift zu bedienen.</string>
     <string name="start_overlay">Schreibfläche starten</string>
     <string name="allow_overlay">Einblenden erlauben</string>
     <string name="switch_language">Auf Englisch umstellen</string>
@@ -26,4 +26,10 @@
     <string name="notification_channel">Schreibfläche</string>
     <string name="notification_title">Lernstift ist aktiv</string>
     <string name="notification_close">Schließen</string>
+    <string name="boox_pen">BOOX-Schnellstift</string>
+    <string name="boox_pen_unavailable">Die BOOX-Beschleunigung ist hier nicht verfügbar. Der Blitz wurde ausgeschaltet.</string>
+    <string name="pixel_eraser">Pixelradierer</string>
+    <string name="stroke_eraser">Ganze Striche</string>
+    <string name="eraser_width">Radiererbreite</string>
+    <string name="eraser_width_value">Radiererbreite %1$d</string>
 </resources>
