@@ -74,6 +74,7 @@
     <string name="paper_spacing_value">Linienabstand %1$d</string>
     <string name="markers">Marker</string>
     <string name="add_marker">Marker setzen</string>
+    <string name="delete_marker_named">Marker „%1$s“ löschen</string>
     <string name="marker_name">Beschriftung</string>
     <string name="marker_name_required">Gib eine Beschriftung ein.</string>
     <string name="no_markers">Halte eine Stelle auf dem Board gedrückt, um einen Marker zu setzen.</string>

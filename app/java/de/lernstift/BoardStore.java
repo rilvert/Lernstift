@@ -29,12 +29,14 @@ final class BoardStore extends SQLiteOpenHelper {
     }
 
     static final class Marker {
+        final long id;
         final String name;
         final float x;
         final float y;
         final float zoom;
 
-        Marker(String name, float x, float y, float zoom) {
+        Marker(long id, String name, float x, float y, float zoom) {
+            this.id = id;
             this.name = name;
             this.x = x;
             this.y = y;
@@ -88,22 +90,29 @@ final class BoardStore extends SQLiteOpenHelper {
     List<Marker> loadMarkers(long board) {
         List<Marker> markers = new ArrayList<>();
         try (Cursor rows = getReadableDatabase().query("markers",
-                new String[]{"name", "x", "y", "zoom"}, "board = ?", byId(board), null, null, "id")) {
+                new String[]{"id", "name", "x", "y", "zoom"}, "board = ?", byId(board), null, null, "id")) {
             while (rows.moveToNext()) {
-                markers.add(new Marker(rows.getString(0), rows.getFloat(1), rows.getFloat(2), rows.getFloat(3)));
+                markers.add(new Marker(rows.getLong(0), rows.getString(1),
+                        rows.getFloat(2), rows.getFloat(3), rows.getFloat(4)));
             }
         }
         return markers;
     }
 
-    void addMarker(long board, Marker marker) {
+    Marker addMarker(long board, String name, float x, float y, float zoom) {
         ContentValues values = new ContentValues();
         values.put("board", board);
-        values.put("name", marker.name);
-        values.put("x", marker.x);
-        values.put("y", marker.y);
-        values.put("zoom", marker.zoom);
-        getWritableDatabase().insertOrThrow("markers", null, values);
+        values.put("name", name);
+        values.put("x", x);
+        values.put("y", y);
+        values.put("zoom", zoom);
+        long id = getWritableDatabase().insertOrThrow("markers", null, values);
+        return new Marker(id, name, x, y, zoom);
+    }
+
+    void deleteMarker(long board, long marker) {
+        getWritableDatabase().delete("markers", "board = ? AND id = ?",
+                new String[]{Long.toString(board), Long.toString(marker)});
     }
 
     List<Entry> children(long parent) {

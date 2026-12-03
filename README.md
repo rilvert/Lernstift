@@ -22,7 +22,7 @@ Tap **Boards** in the floating toolbar and choose a saved board or **Temporary d
 - Lernstift saves completed pen and eraser gestures on the 3,200 × 3,200 board. The open hand in the lower row lets you pan with one or more fingers and pinch to zoom. Tap it again to return to the previous tool.
 - **Center all** brings your handwriting into view. Long-press it for zoom controls. The minimap jumps to another part of the board.
 - The eye toggles handwriting, and the paper icon toggles a white background. Long-press **Graph paper** or **Lined paper** to choose the pattern and line spacing for the on-screen guide.
-- In the board hand mode, touch and hold a spot to save a named marker. The pin opens the current board's markers. Tap one to jump to it.
+- In the board hand mode, touch and hold a spot to save a named marker. The pin opens the current board's markers. Tap a name to jump to it or use the trash icon to delete it.
 - Choose **Export → Export whole board** or **Export → Export an area**. For an area, drag a rectangle and tap **Next**. Choose **PDF** or **PNG image**, then select a destination in Android's file picker.
 
 ## Build

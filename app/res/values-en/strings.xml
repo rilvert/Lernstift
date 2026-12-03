@@ -73,6 +73,7 @@
     <string name="paper_spacing_value">Line spacing %1$d</string>
     <string name="markers">Markers</string>
     <string name="add_marker">Add marker</string>
+    <string name="delete_marker_named">Delete marker “%1$s”</string>
     <string name="marker_name">Label</string>
     <string name="marker_name_required">Enter a label.</string>
     <string name="no_markers">Touch and hold a spot on the board to add a marker.</string>

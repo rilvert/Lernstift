@@ -1,8 +1,8 @@
 package de.lernstift;
 
+import android.graphics.Paint;
 import android.graphics.PointF;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.Region;
 import android.graphics.RegionIterator;
 import android.os.Build;
@@ -32,7 +32,7 @@ final class BooxPen {
     private static final String TAG = "LernstiftBoox";
     private static final long RAW_INPUT_TIMEOUT_MS = 300;
     private static final long RAW_STROKE_IDLE_MS = 2500;
-    private static final int PEN_UP_REFRESH_MS = 120;
+    private static final long PREVIEW_IDLE_MS = 200;
 
     private final InkView ink;
     private final Runnable onUnavailable;
@@ -44,10 +44,13 @@ final class BooxPen {
     private StrokeCallbacks callbacks;
     private boolean initialized;
     private float previewWidth;
+    private int previewColor;
 
     BooxPen(InkView ink, Runnable onUnavailable) {
         this.ink = ink;
         this.onUnavailable = onUnavailable;
+        previewWidth = ink.getPenWidthPx();
+        previewColor = ink.getPenColor();
     }
 
     static boolean isBoox() {
@@ -83,10 +86,17 @@ final class BooxPen {
                     helper.setLimitRect(regions);
                 }
             }
-            float width = ink.getPenWidthPx();
-            if (width != previewWidth) {
-                helper.setStrokeWidth(width);
-                previewWidth = width;
+            if (!isStrokeInProgress()) {
+                float width = ink.getPenWidthPx();
+                if (width != previewWidth) {
+                    helper.setStrokeWidth(width);
+                    previewWidth = width;
+                }
+                int color = ink.getPenColor();
+                if (color != previewColor) {
+                    helper.setStrokeColor(color);
+                    previewColor = color;
+                }
             }
         } catch (RuntimeException | LinkageError error) {
             Log.w(TAG, "Could not configure native pen input", error);
@@ -149,13 +159,15 @@ final class BooxPen {
         helper.setHostViewScrollListenerEnabled(false);
         helper.setMultiRegionMode();
         helper.setLimitRect(regions);
-        helper.setPenUpRefreshTimeMs(PEN_UP_REFRESH_MS);
+        helper.setPenUpRefreshEnabled(false);
         helper.enableSideBtnErase(true);
         helper.openRawDrawing();
         // Keep Android's normal input and screen updates available between pen contacts.
         helper.forceSetRawDrawingEnabled(false);
         helper.setStrokeStyle(TouchHelper.STROKE_STYLE_PENCIL);
-        helper.setStrokeColor(ink.getPenColor());
+        EpdController.setPainterStyle(true, Paint.Style.STROKE, Paint.Join.ROUND, Paint.Cap.ROUND);
+        previewColor = ink.getPenColor();
+        helper.setStrokeColor(previewColor);
         previewWidth = ink.getPenWidthPx();
         helper.setStrokeWidth(previewWidth);
         helper.setRawInputReaderEnable(true);
@@ -178,6 +190,12 @@ final class BooxPen {
         return callbacks != null && callbacks.strokeInProgress;
     }
 
+    void releaseIdlePreview() {
+        if (callbacks != null) {
+            callbacks.handOffPreview();
+        }
+    }
+
     void stop() {
         StrokeCallbacks previous = callbacks;
         callbacks = null;
@@ -186,7 +204,7 @@ final class BooxPen {
             ink.setOnHoverListener(null);
             ink.setOnTouchListener(null);
             previous.clearAndroidEvents();
-            ink.removeCallbacks(previous.eraseRepaint);
+            ink.removeCallbacks(previous.previewHandoff);
             ink.removeCallbacks(previous.rawStrokeTimeout);
         }
         TouchHelper previousHelper = helper;
@@ -201,6 +219,9 @@ final class BooxPen {
             } catch (RuntimeException | LinkageError error) {
                 Log.w(TAG, "Could not close native pen input", error);
             }
+            if (previous != null && !previous.pendingRefresh.isEmpty()) {
+                ink.invalidate();
+            }
         }
     }
 
@@ -210,8 +231,8 @@ final class BooxPen {
         private final List<MotionEvent> androidEvents = new ArrayList<>();
         private final Runnable androidFallback = this::fallBackToAndroid;
         private final Runnable rawStrokeTimeout = this::recoverRawStroke;
-        private final Rect erasedRegion = new Rect();
-        private final Runnable eraseRepaint = this::repaintErasedRegion;
+        private final Rect pendingRefresh = new Rect();
+        private final Runnable previewHandoff = this::handOffPreview;
         private boolean strokeInProgress;
         private boolean eraserTip;
         private boolean androidEraser;
@@ -220,6 +241,8 @@ final class BooxPen {
         private int androidStylus = MotionEvent.INVALID_POINTER_ID;
         private long lastRawEnd = -1;
         private long rawDeadline;
+        private float strokeWidth;
+        private int strokeColor;
 
         void updateStylusTip(int tool) {
             if (callbacks != this || (tool != MotionEvent.TOOL_TYPE_STYLUS
@@ -232,6 +255,9 @@ final class BooxPen {
             }
             eraserTip = inverted;
             androidEraser = false;
+            if (inverted) {
+                handOffPreview();
+            }
         }
 
         private void setStrokePreview(boolean enabled) {
@@ -264,7 +290,7 @@ final class BooxPen {
                     points.clear();
                     clearAndroidEvents();
                     cancelRawStrokeWatch();
-                    setStrokePreview(false);
+                    handOffPreview();
                     return;
                 }
                 if (tool == MotionEvent.TOOL_TYPE_STYLUS
@@ -338,9 +364,12 @@ final class BooxPen {
             }
             clearAndroidEvents();
             if (!strokeInProgress) {
+                ink.removeCallbacks(previewHandoff);
                 points.clear();
                 rawErasing = false;
                 rawUpPending = false;
+                strokeWidth = previewWidth;
+                strokeColor = previewColor;
             }
             rawErasing |= erasing || eraserTip;
             strokeInProgress = true;
@@ -377,19 +406,13 @@ final class BooxPen {
             lastRawEnd = SystemClock.uptimeMillis();
             cancelRawStrokeWatch();
             append(point);
-            setStrokePreview(false);
-            Rect dirty = ink.commitBooxStroke(points, erasing || rawErasing);
+            Rect dirty = ink.commitBooxStroke(points, erasing || rawErasing, strokeWidth, strokeColor);
             points.clear();
-            if (callbacks != this) {
-                return;
-            }
-            // The SDK only schedules its pen-up repaint for drawing gestures.
             if (dirty != null) {
-                erasedRegion.union(dirty);
+                pendingRefresh.union(dirty);
             }
-            if (!erasedRegion.isEmpty()) {
-                ink.removeCallbacks(eraseRepaint);
-                ink.postDelayed(eraseRepaint, PEN_UP_REFRESH_MS);
+            if (callbacks == this) {
+                ink.postDelayed(previewHandoff, PREVIEW_IDLE_MS);
             }
         }
 
@@ -451,32 +474,21 @@ final class BooxPen {
         @Override
         public void onRawErasingTouchPointListReceived(TouchPointList complete) { replacePoints(complete); }
 
-        @Override
-        public void onPenUpRefresh(RectF bounds) {
-            if (bounds != null) {
-                Rect region = new Rect();
-                bounds.roundOut(region);
-                repaint(region);
+        private void handOffPreview() {
+            if (callbacks != this || strokeInProgress) {
+                return;
             }
-        }
-
-        private void repaintErasedRegion() {
-            if (!strokeInProgress && !erasedRegion.isEmpty()) {
-                Rect region = new Rect(erasedRegion);
-                erasedRegion.setEmpty();
-                repaint(region);
-            }
-        }
-
-        private void repaint(Rect region) {
-            if (callbacks == this && !strokeInProgress && region.intersect(limit)) {
+            ink.removeCallbacks(previewHandoff);
+            setStrokePreview(false);
+            if (callbacks == this && pendingRefresh.intersect(limit)) {
                 try {
-                    EpdController.handwritingRepaint(ink, region);
+                    EpdController.handwritingRepaint(ink, pendingRefresh);
                 } catch (RuntimeException | LinkageError error) {
                     Log.w(TAG, "Could not refresh the native ink region", error);
                     onUnavailable.run();
                 }
             }
+            pendingRefresh.setEmpty();
         }
     }
 }

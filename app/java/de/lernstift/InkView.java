@@ -120,7 +120,7 @@ final class InkView extends View {
         nativeStylus = enabled;
     }
 
-    Rect commitBooxStroke(List<PointF> points, boolean erasing) {
+    Rect commitBooxStroke(List<PointF> points, boolean erasing, float widthPx, int color) {
         InkLayer layer = layer();
         if (points.isEmpty() || !layer.isReady()) {
             return null;
@@ -128,8 +128,8 @@ final class InkView extends View {
         if (board != null) {
             endStroke();
         }
-        InkLayer.Stroke completed = startStroke(erasing);
-        Rect dirty = erasing ? new Rect() : null;
+        InkLayer.Stroke completed = startStroke(erasing, widthPx, color);
+        Rect dirty = new Rect();
         PointF first = points.get(0);
         float previousX = inkX(first.x);
         float previousY = inkY(first.y);
@@ -149,16 +149,16 @@ final class InkView extends View {
             previousY = y;
         }
         if (changed) {
+            invalidate();
             if (rawDraft != null) {
                 board.record(rawDraft.finish());
                 onBoardChanged.run();
             }
-            invalidate();
         }
-        if (dirty != null && viewport != null) {
+        if (viewport != null) {
             viewport.toScreen(dirty);
         }
-        return dirty;
+        return dirty.isEmpty() ? null : dirty;
     }
 
     void setTouchInput(boolean enabled, boolean penOnly) {
@@ -375,11 +375,19 @@ final class InkView extends View {
     }
 
     private InkLayer.Stroke startStroke(boolean erasing) {
+        return startStroke(erasing, pen.getStrokeWidth(), pen.getColor());
+    }
+
+    private InkLayer.Stroke startStroke(boolean erasing, float widthPx, int color) {
         InkLayer.Tool tool = InkLayer.Tool.PEN;
         if (erasing) {
             tool = eraseWholeStrokes ? InkLayer.Tool.STROKE_ERASER : InkLayer.Tool.PIXEL_ERASER;
         }
         InkLayer.Stroke next = new InkLayer.Stroke(erasing ? eraser : pen, tool);
+        if (!erasing) {
+            next.paint.setStrokeWidth(widthPx);
+            next.paint.setColor(color);
+        }
         if (viewport != null) {
             next.paint.setStrokeWidth(viewport.worldWidth(next.paint.getStrokeWidth()));
         }

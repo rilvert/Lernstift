@@ -22,10 +22,13 @@ import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.input.InputManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputFilter;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
@@ -43,6 +46,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Space;
 import android.widget.TextView;
@@ -58,6 +62,7 @@ public final class OverlayService extends Service {
     static final String EXPORT_FINISHED = "de.lernstift.overlay.EXPORT_FINISHED";
     private static final String CHANNEL = "drawing";
     private static final String STOP = "de.lernstift.overlay.STOP";
+    private static final long BOARD_AUTOSAVE_MS = 300;
     private static final int DRAWING_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
     private static final int INK_FLAGS = DRAWING_FLAGS | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
     private static final int[][] BUTTON_STATES = {{android.R.attr.state_selected}, {}};
@@ -73,11 +78,17 @@ public final class OverlayService extends Service {
                 }
             };
     private final Runnable syncBooxPen = this::updateBooxPen;
+    private final Handler boardSaveTiming = new Handler(Looper.getMainLooper());
+    private final Runnable autosaveBoard = this::autosaveBoardInk;
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             screenAwake = Intent.ACTION_SCREEN_ON.equals(intent.getAction());
             updateBooxPen();
+            if (!screenAwake) {
+                ink.endStroke();
+                saveBoard(false);
+            }
         }
     };
     private final BroadcastReceiver exportReceiver = new BroadcastReceiver() {
@@ -189,6 +200,7 @@ public final class OverlayService extends Service {
     @Override
     public void onDestroy() {
         stopping = true;
+        boardSaveTiming.removeCallbacks(autosaveBoard);
         if (ink != null) {
             ink.endStroke();
             saveBoard(true);
@@ -233,7 +245,7 @@ public final class OverlayService extends Service {
         windows.addView(drawingSurface, inkParams);
         ink = drawingSurface;
 
-        minimap = new BoardMinimap(this, ink, this::canNavigateBoard);
+        minimap = new BoardMinimap(this, ink, this::prepareBoardNavigation);
         minimap.setContentDescription(localized.getText(R.string.minimap));
         minimap.setVisibility(View.GONE);
         minimapParams = overlayParams(dp(108), dp(108));
@@ -246,9 +258,8 @@ public final class OverlayService extends Service {
         minimap.addOnLayoutChangeListener((view, left, top, right, bottom,
                 oldLeft, oldTop, oldRight, oldBottom) -> scheduleBooxPen());
         ink.onBoardChanged = () -> {
-            minimap.boardChanged();
-            if (!stopping) {
-                saveBoard(false);
+            if (!stopping && !boardSaveTiming.hasCallbacks(autosaveBoard)) {
+                boardSaveTiming.postDelayed(autosaveBoard, BOARD_AUTOSAVE_MS);
             }
         };
         ink.onViewportChanged = () -> {
@@ -258,7 +269,23 @@ public final class OverlayService extends Service {
         };
         ink.onMarkerRequested = this::requestMarker;
 
-        toolbar = new LinearLayout(this);
+        toolbar = new LinearLayout(this) {
+            @Override
+            public boolean dispatchHoverEvent(MotionEvent event) {
+                if (event.getActionMasked() != MotionEvent.ACTION_HOVER_EXIT) {
+                    releaseIdlePenPreview();
+                }
+                return super.dispatchHoverEvent(event);
+            }
+
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent event) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    releaseIdlePenPreview();
+                }
+                return super.dispatchTouchEvent(event);
+            }
+        };
         toolbar.setOrientation(LinearLayout.VERTICAL);
         toolbar.setGravity(Gravity.CENTER_HORIZONTAL);
         toolbar.setPadding(dp(4), dp(2), dp(4), dp(2));
@@ -766,7 +793,7 @@ public final class OverlayService extends Service {
                         return;
                     }
                     try {
-                        board.addMarker(new BoardStore.Marker(label, x, y, zoom));
+                        board.addMarker(label, x, y, zoom);
                         ink.invalidate();
                         dialog.dismiss();
                     } catch (SQLException error) {
@@ -779,25 +806,76 @@ public final class OverlayService extends Service {
     }
 
     private void showMarkers() {
-        List<BoardStore.Marker> markers = ink.board().markers;
-        AlertDialog.Builder builder = new AlertDialog.Builder(themed)
-                .setTitle(localized.getText(R.string.markers));
-        if (markers.isEmpty()) {
-            builder.setMessage(localized.getText(R.string.no_markers))
-                    .setPositiveButton(localized.getText(R.string.confirm), null);
-        } else {
-            CharSequence[] names = new CharSequence[markers.size()];
-            for (int index = 0; index < names.length; index++) {
-                names[index] = markers.get(index).name;
-            }
-            builder.setItems(names, (dialog, index) -> navigateBoard(() -> {
-                ink.viewport().goToMarker(markers.get(index));
-                if (mode == Mode.USE || mode == Mode.DRAW_AND_USE) {
-                    toggleBoardPan();
-                }
-            }));
+        BoardSession board = ink.board();
+        ScrollView scroll = new ScrollView(themed);
+        LinearLayout rows = new LinearLayout(themed);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setPadding(dp(16), 0, dp(16), 0);
+        scroll.addView(rows);
+        AlertDialog dialog = new AlertDialog.Builder(themed)
+                .setTitle(localized.getText(R.string.markers))
+                .setView(scroll)
+                .setPositiveButton(localized.getText(R.string.confirm), null)
+                .create();
+        populateMarkerList(board, rows, dialog);
+        showDialog(dialog);
+    }
+
+    private void populateMarkerList(BoardSession board, LinearLayout rows, AlertDialog dialog) {
+        rows.removeAllViews();
+        if (board.markers.isEmpty()) {
+            TextView empty = new TextView(themed);
+            empty.setText(localized.getText(R.string.no_markers));
+            empty.setPadding(dp(8), dp(12), dp(8), dp(12));
+            rows.addView(empty);
+            return;
         }
-        showDialog(builder.create());
+        for (BoardStore.Marker marker : board.markers) {
+            LinearLayout row = new LinearLayout(themed);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            Button name = new Button(themed, null, android.R.attr.borderlessButtonStyle);
+            name.setAllCaps(false);
+            name.setTextColor(Color.BLACK);
+            name.setSingleLine();
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            name.setText(marker.name);
+            name.setOnClickListener(view -> {
+                navigateBoard(() -> {
+                    ink.viewport().goToMarker(marker);
+                    if (mode == Mode.USE || mode == Mode.DRAW_AND_USE) {
+                        toggleBoardPan();
+                    }
+                });
+                dialog.dismiss();
+            });
+            row.addView(name, new LinearLayout.LayoutParams(0, dp(48), 1f));
+
+            ImageButton delete = makeButton(R.drawable.ic_clear, R.string.delete,
+                    view -> confirmMarkerDeletion(board, marker, rows, dialog));
+            String label = localized.getString(R.string.delete_marker_named, marker.name);
+            delete.setContentDescription(label);
+            delete.setTooltipText(label);
+            row.addView(delete, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            rows.addView(row);
+        }
+    }
+
+    private void confirmMarkerDeletion(BoardSession board, BoardStore.Marker marker,
+            LinearLayout rows, AlertDialog list) {
+        showDialog(new AlertDialog.Builder(themed)
+                .setMessage(localized.getString(R.string.delete_entry, marker.name))
+                .setNegativeButton(localized.getText(R.string.cancel), null)
+                .setPositiveButton(localized.getText(R.string.delete), (dialog, button) -> {
+                    try {
+                        board.deleteMarker(marker);
+                        populateMarkerList(board, rows, list);
+                        ink.invalidate();
+                    } catch (SQLException error) {
+                        storageError(error);
+                    }
+                })
+                .create());
     }
 
     private void showZoomControls() {
@@ -869,8 +947,22 @@ public final class OverlayService extends Service {
         return !ink.isDrawing() && (booxPen == null || !booxPen.isStrokeInProgress());
     }
 
+    private void releaseIdlePenPreview() {
+        if (booxPen != null) {
+            booxPen.releaseIdlePreview();
+        }
+    }
+
+    private boolean prepareBoardNavigation() {
+        if (!canNavigateBoard()) {
+            return false;
+        }
+        releaseIdlePenPreview();
+        return true;
+    }
+
     private void navigateBoard(Runnable action) {
-        if (ink.viewport() != null && canNavigateBoard()) {
+        if (ink.viewport() != null && prepareBoardNavigation()) {
             action.run();
             setInkVisible(true);
         }
@@ -926,11 +1018,20 @@ public final class OverlayService extends Service {
             if (includeViewport && ink.getWidth() > 0) {
                 ink.board().saveViewport(ink.viewport().position());
             }
+            if (boardSaveTiming.hasCallbacks(autosaveBoard)) {
+                boardSaveTiming.removeCallbacks(autosaveBoard);
+                minimap.boardChanged();
+            }
             return true;
         } catch (SQLException error) {
             storageError(error);
             return false;
         }
+    }
+
+    private void autosaveBoardInk() {
+        minimap.boardChanged();
+        saveBoard(false);
     }
 
     private void requestClear() {
@@ -953,6 +1054,7 @@ public final class OverlayService extends Service {
         }
         try {
             ink.clear();
+            minimap.boardChanged();
         } catch (SQLException error) {
             storageError(error);
         }

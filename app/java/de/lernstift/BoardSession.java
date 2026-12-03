@@ -45,9 +45,13 @@ final class BoardSession {
         store.saveViewport(entry.id, viewport);
     }
 
-    void addMarker(BoardStore.Marker marker) {
-        store.addMarker(entry.id, marker);
-        markers.add(marker);
+    void addMarker(String name, float x, float y, float zoom) {
+        markers.add(store.addMarker(entry.id, name, x, y, zoom));
+    }
+
+    void deleteMarker(BoardStore.Marker marker) {
+        store.deleteMarker(entry.id, marker.id);
+        markers.removeIf(item -> item.id == marker.id);
     }
 
     void clear() {
