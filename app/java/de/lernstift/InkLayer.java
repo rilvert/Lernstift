@@ -37,6 +37,7 @@ final class InkLayer {
     private Bitmap hitBitmap;
     private Canvas hitCanvas;
     private int[] hitPixels;
+    private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     boolean isReady() {
         return tiles.length != 0;
@@ -67,11 +68,37 @@ final class InkLayer {
     }
 
     void draw(Canvas canvas, int viewWidth, int viewHeight) {
-        for (int row = 0; row < Math.min(tiles.length, tileCount(viewHeight)); row++) {
-            for (int column = 0; column < Math.min(tiles[row].length, tileCount(viewWidth)); column++) {
+        drawTiles(canvas, 0, 0, viewWidth, viewHeight, null);
+    }
+
+    void draw(Canvas canvas, Rect area) {
+        drawTiles(canvas, area.left, area.top, area.right, area.bottom, bitmapPaint);
+    }
+
+    Rect contentBounds() {
+        Rect bounds = new Rect();
+        int[] pixels = null;
+        for (Tile[] row : tiles) {
+            for (Tile tile : row) {
+                if (tile != null) {
+                    if (pixels == null) {
+                        pixels = new int[TILE_SIZE * TILE_SIZE];
+                    }
+                    tile.includeContent(bounds, pixels);
+                }
+            }
+        }
+        return bounds;
+    }
+
+    private void drawTiles(Canvas canvas, int left, int top, int right, int bottom, Paint paint) {
+        for (int row = Math.max(0, top / TILE_SIZE);
+                row < Math.min(tiles.length, tileCount(bottom)); row++) {
+            for (int column = Math.max(0, left / TILE_SIZE);
+                    column < Math.min(tiles[row].length, tileCount(right)); column++) {
                 Tile tile = tiles[row][column];
                 if (tile != null) {
-                    canvas.drawBitmap(tile.bitmap, tile.x, tile.y, null);
+                    canvas.drawBitmap(tile.bitmap, tile.x, tile.y, paint);
                 }
             }
         }
@@ -210,6 +237,27 @@ final class InkLayer {
             bitmap.eraseColor(Color.TRANSPARENT);
             for (Segment segment : segments) {
                 segment.draw(canvas, this);
+            }
+        }
+
+        void includeContent(Rect bounds, int[] pixels) {
+            bitmap.getPixels(pixels, 0, TILE_SIZE, 0, 0, TILE_SIZE, TILE_SIZE);
+            int left = TILE_SIZE;
+            int right = 0;
+            int top = TILE_SIZE;
+            int bottom = 0;
+            for (int row = 0; row < TILE_SIZE; row++) {
+                for (int column = 0; column < TILE_SIZE; column++) {
+                    if ((pixels[row * TILE_SIZE + column] >>> 24) != 0) {
+                        left = Math.min(left, column);
+                        right = Math.max(right, column + 1);
+                        top = Math.min(top, row);
+                        bottom = row + 1;
+                    }
+                }
+            }
+            if (bottom > top) {
+                bounds.union(x + left, y + top, x + right, y + bottom);
             }
         }
     }

@@ -14,13 +14,24 @@ import android.view.View;
 import java.util.List;
 
 final class InkView extends View {
+    enum PaperPattern { GRID, RULED }
+
+    interface MarkerListener {
+        void addMarker(float x, float y, float zoom);
+    }
+
     private static final int STYLUS_BUTTONS =
             MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY;
 
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint eraser = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final InkLayer layer = new InkLayer();
+    private final Paint grid = new Paint();
+    private final InkLayer scratch = new InkLayer();
+    private BoardSession board;
+    private BoardViewport viewport;
     private InkLayer.Stroke stroke;
+    private BoardStroke.Draft draft;
+    private boolean draftChanged;
     private int pointerId = MotionEvent.INVALID_POINTER_ID;
     private boolean eraserSelected;
     private boolean touchInputEnabled;
@@ -28,8 +39,15 @@ final class InkView extends View {
     private boolean wasErasing;
     private boolean eraseWholeStrokes;
     private boolean nativeStylus;
+    private boolean gridVisible;
+    private boolean markersVisible;
+    private PaperPattern paperPattern = PaperPattern.GRID;
+    private int paperSpacing = 24;
     private float lastX;
     private float lastY;
+    Runnable onBoardChanged = () -> {};
+    Runnable onViewportChanged = () -> {};
+    MarkerListener onMarkerRequested = (x, y, zoom) -> {};
 
     InkView(Context context) {
         super(context);
@@ -40,6 +58,7 @@ final class InkView extends View {
         eraser.setStrokeWidth(24f * density);
         eraser.setStrokeCap(Paint.Cap.ROUND);
         eraser.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+        grid.setColor(0x66000000);
     }
 
     void setPenStyle(int color, float widthDp) {
@@ -60,32 +79,92 @@ final class InkView extends View {
         this.eraseWholeStrokes = eraseWholeStrokes;
     }
 
+    void setBoard(BoardSession next) {
+        endStroke();
+        if (viewport != null) {
+            viewport.cancelMarkerPress();
+        }
+        board = next;
+        viewport = next == null ? null : new BoardViewport(this, next.savedViewport);
+        if (viewport != null) {
+            viewport.resize();
+        }
+        invalidate();
+    }
+
+    BoardSession board() {
+        return board;
+    }
+
+    BoardViewport viewport() {
+        return viewport;
+    }
+
+    boolean isDrawing() {
+        return pointerId != MotionEvent.INVALID_POINTER_ID;
+    }
+
+    private InkLayer layer() {
+        return board == null ? scratch : board.layer;
+    }
+
+    private float inkX(float x) {
+        return viewport == null ? x : viewport.worldX(x);
+    }
+
+    private float inkY(float y) {
+        return viewport == null ? y : viewport.worldY(y);
+    }
+
     void setNativeStylus(boolean enabled) {
         nativeStylus = enabled;
     }
 
     Rect commitBooxStroke(List<PointF> points, boolean erasing) {
+        InkLayer layer = layer();
         if (points.isEmpty() || !layer.isReady()) {
             return null;
         }
+        if (board != null) {
+            endStroke();
+        }
         InkLayer.Stroke completed = startStroke(erasing);
         Rect dirty = erasing ? new Rect() : null;
-        PointF previous = points.get(0);
-        boolean changed = layer.apply(completed, previous.x, previous.y, previous.x, previous.y, dirty);
+        PointF first = points.get(0);
+        float previousX = inkX(first.x);
+        float previousY = inkY(first.y);
+        BoardStroke.Draft rawDraft = board == null ? null : new BoardStroke.Draft(completed, previousX, previousY);
+        boolean changed = layer.apply(completed, previousX, previousY, previousX, previousY, dirty);
         for (int index = 1; index < points.size(); index++) {
             PointF point = points.get(index);
-            if (point.x != previous.x || point.y != previous.y) {
-                changed |= layer.apply(completed, previous.x, previous.y, point.x, point.y, dirty);
+            float x = inkX(point.x);
+            float y = inkY(point.y);
+            if (x != previousX || y != previousY) {
+                changed |= layer.apply(completed, previousX, previousY, x, y, dirty);
+                if (rawDraft != null) {
+                    rawDraft.add(x, y);
+                }
             }
-            previous = point;
+            previousX = x;
+            previousY = y;
         }
         if (changed) {
+            if (rawDraft != null) {
+                board.record(rawDraft.finish());
+                onBoardChanged.run();
+            }
             invalidate();
+        }
+        if (dirty != null && viewport != null) {
+            viewport.toScreen(dirty);
         }
         return dirty;
     }
 
     void setTouchInput(boolean enabled, boolean penOnly) {
+        if (viewport != null && (!enabled || this.penOnly != penOnly)) {
+            viewport.cancelMarkerPress();
+        }
         touchInputEnabled = enabled;
         this.penOnly = penOnly;
     }
@@ -94,14 +173,36 @@ final class InkView extends View {
         eraserSelected = selected;
     }
 
+    void setPaperPattern(boolean visible, PaperPattern pattern, int spacing) {
+        if (gridVisible != visible || paperPattern != pattern || paperSpacing != spacing) {
+            gridVisible = visible;
+            paperPattern = pattern;
+            paperSpacing = spacing;
+            invalidate();
+        }
+    }
+
+    void setMarkersVisible(boolean visible) {
+        if (markersVisible != visible) {
+            markersVisible = visible;
+            invalidate();
+        }
+    }
+
     void endStroke() {
+        finishDraft();
         pointerId = MotionEvent.INVALID_POINTER_ID;
         stroke = null;
     }
 
     void clear() {
         endStroke();
-        layer.clear();
+        if (board == null) {
+            scratch.clear();
+        } else {
+            board.clear();
+            onBoardChanged.run();
+        }
         invalidate();
     }
 
@@ -109,17 +210,54 @@ final class InkView extends View {
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
         endStroke();
-        layer.expandTo(width, height);
+        scratch.expandTo(width, height);
+        if (viewport != null) {
+            viewport.resize();
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (viewport != null) {
+            viewport.cancelMarkerPress();
+        }
+        super.onDetachedFromWindow();
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        layer.draw(canvas, getWidth(), getHeight());
+        if (viewport == null) {
+            drawPaper(canvas, 0, 0, getWidth(), getHeight(), false);
+            scratch.draw(canvas, getWidth(), getHeight());
+        } else {
+            viewport.draw(canvas, board, markersVisible);
+        }
+    }
+
+    void drawPaper(Canvas canvas, int left, int top, int right, int bottom, boolean onBoard) {
+        if (!gridVisible) {
+            return;
+        }
+        float spacing = paperSpacing * (onBoard ? 64f / 24f : getResources().getDisplayMetrics().density);
+        if (paperPattern == PaperPattern.GRID) {
+            for (float x = (float) Math.ceil(left / spacing) * spacing; x < right; x += spacing) {
+                canvas.drawLine(x, top, x, bottom, grid);
+            }
+        }
+        for (float y = (float) Math.ceil(top / spacing) * spacing; y < bottom; y += spacing) {
+            canvas.drawLine(left, y, right, y, grid);
+        }
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (touchInputEnabled) {
+            if (viewport != null && viewport.handleTouch(event)) {
+                return true;
+            }
+            if (viewport != null && penOnly && !isDrawing()) {
+                viewport.watchMarkerPress(event, false);
+            }
             handleStroke(event, false);
         }
         return true;
@@ -141,7 +279,7 @@ final class InkView extends View {
             endStroke();
         }
 
-        if (!layer.isReady()) {
+        if (!layer().isReady()) {
             return;
         }
 
@@ -150,20 +288,24 @@ final class InkView extends View {
             boolean acceptsTool = tool == MotionEvent.TOOL_TYPE_ERASER
                     || (tool == MotionEvent.TOOL_TYPE_STYLUS && !nativeStylus)
                     || (!replayingStylus && !penOnly && tool == MotionEvent.TOOL_TYPE_FINGER);
-            if (pointerId == MotionEvent.INVALID_POINTER_ID && acceptsTool) {
+            float x = event.getX(index);
+            float y = event.getY(index);
+            if (pointerId == MotionEvent.INVALID_POINTER_ID && acceptsTool
+                    && (viewport == null || viewport.contains(x, y))) {
                 requestUnbufferedDispatch(event);
                 pointerId = event.getPointerId(index);
-                lastX = event.getX(index);
-                lastY = event.getY(index);
+                lastX = inkX(x);
+                lastY = inkY(y);
                 wasErasing = isErasing(event, index);
-                stroke = startStroke(wasErasing);
-                if (layer.apply(stroke, lastX, lastY, lastX, lastY)) {
+                if (beginStroke(lastX, lastY, wasErasing)) {
                     invalidate();
                 }
             }
         } else if (pointerId != MotionEvent.INVALID_POINTER_ID) {
             int activeIndex = event.findPointerIndex(pointerId);
-            if (action == MotionEvent.ACTION_MOVE && activeIndex >= 0) {
+            if (activeIndex < 0) {
+                endStroke();
+            } else if (action == MotionEvent.ACTION_MOVE) {
                 boolean changed = false;
                 for (int i = 0; i < event.getHistorySize(); i++) {
                     changed |= drawTo(event.getHistoricalX(activeIndex, i),
@@ -191,15 +333,21 @@ final class InkView extends View {
     }
 
     private boolean drawTo(float x, float y, boolean erasing) {
+        x = inkX(x);
+        y = inkY(y);
         if (erasing == wasErasing && x == lastX && y == lastY) {
             return false;
         }
         boolean changed;
         if (erasing != wasErasing || stroke.deleted) {
-            stroke = startStroke(erasing);
-            changed = layer.apply(stroke, x, y, x, y);
+            finishDraft();
+            changed = beginStroke(x, y, erasing);
         } else {
-            changed = layer.apply(stroke, lastX, lastY, x, y);
+            changed = layer().apply(stroke, lastX, lastY, x, y);
+            if (draft != null) {
+                draft.add(x, y);
+                draftChanged |= changed;
+            }
         }
         lastX = x;
         lastY = y;
@@ -207,11 +355,34 @@ final class InkView extends View {
         return changed;
     }
 
-    private InkLayer.Stroke startStroke(boolean erasing) {
-        if (!erasing) {
-            return new InkLayer.Stroke(pen, InkLayer.Tool.PEN);
+    private boolean beginStroke(float x, float y, boolean erasing) {
+        stroke = startStroke(erasing);
+        boolean changed = layer().apply(stroke, x, y, x, y);
+        if (board != null) {
+            draft = new BoardStroke.Draft(stroke, x, y);
+            draftChanged = changed;
         }
-        return new InkLayer.Stroke(eraser, eraseWholeStrokes
-                ? InkLayer.Tool.STROKE_ERASER : InkLayer.Tool.PIXEL_ERASER);
+        return changed;
+    }
+
+    private void finishDraft() {
+        if (draft != null && draftChanged) {
+            board.record(draft.finish());
+            onBoardChanged.run();
+        }
+        draft = null;
+        draftChanged = false;
+    }
+
+    private InkLayer.Stroke startStroke(boolean erasing) {
+        InkLayer.Tool tool = InkLayer.Tool.PEN;
+        if (erasing) {
+            tool = eraseWholeStrokes ? InkLayer.Tool.STROKE_ERASER : InkLayer.Tool.PIXEL_ERASER;
+        }
+        InkLayer.Stroke next = new InkLayer.Stroke(erasing ? eraser : pen, tool);
+        if (viewport != null) {
+            next.paint.setStrokeWidth(viewport.worldWidth(next.paint.getStrokeWidth()));
+        }
+        return next;
     }
 }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Lernstift</string>
-    <string name="launcher_help">Starte die Schreibfläche und öffne RemNote. Tippe auf das Handsymbol, um RemNote mit sichtbarer Handschrift zu bedienen.</string>
+    <string name="launcher_help">Die Schreibfläche liegt über anderen Apps und speichert keine Striche. In Boards bleibt deine Handschrift erhalten.</string>
     <string name="start_overlay">Schreibfläche starten</string>
     <string name="allow_overlay">Einblenden erlauben</string>
     <string name="switch_language">Auf Englisch umstellen</string>
@@ -10,7 +10,7 @@
     <string name="expand_toolbar">Werkzeugleiste ausklappen oder verschieben</string>
     <string name="draw">Schreiben</string>
     <string name="erase">Radieren</string>
-    <string name="interact">Bedienen</string>
+    <string name="interact">App darunter bedienen</string>
     <string name="pen_only">Nur Stift</string>
     <string name="hide_ink">Handschrift ausblenden</string>
     <string name="show_ink">Handschrift einblenden</string>
@@ -26,10 +26,55 @@
     <string name="notification_channel">Schreibfläche</string>
     <string name="notification_title">Lernstift ist aktiv</string>
     <string name="notification_close">Schließen</string>
-    <string name="boox_pen">BOOX-Schnellstift</string>
-    <string name="boox_pen_unavailable">Die BOOX-Beschleunigung ist hier nicht verfügbar. Der Blitz wurde ausgeschaltet.</string>
+    <string name="boox_pen_unavailable">Lernstift hat auf die normale Stifteingabe umgeschaltet.</string>
     <string name="pixel_eraser">Pixelradierer</string>
     <string name="stroke_eraser">Ganze Striche</string>
     <string name="eraser_width">Radiererbreite</string>
     <string name="eraser_width_value">Radiererbreite %1$d</string>
+    <string name="boards">Boards</string>
+    <string name="go_back">Zurück</string>
+    <string name="new_board">Neues Board</string>
+    <string name="new_folder">Neuer Ordner</string>
+    <string name="empty_folder">Hier sind noch keine Boards oder Ordner.</string>
+    <string name="entry_name">Name</string>
+    <string name="entry_name_required">Gib einen Namen ein.</string>
+    <string name="entry_options">Optionen für %1$s</string>
+    <string name="rename">Umbenennen</string>
+    <string name="move">Verschieben</string>
+    <string name="move_here">Hierhin verschieben</string>
+    <string name="delete">Löschen</string>
+    <string name="delete_entry">„%1$s“ dauerhaft löschen?</string>
+    <string name="folder_not_empty">Verschiebe oder lösche zuerst den Inhalt des Ordners.</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="confirm">OK</string>
+    <string name="next">Weiter</string>
+    <string name="board_storage_error">Das Board oder der Ordner konnte nicht gelesen oder gespeichert werden.</string>
+    <string name="pan_board">Board bewegen</string>
+    <string name="zoom_in">Hineinzoomen</string>
+    <string name="zoom_out">Herauszoomen</string>
+    <string name="fit_board">Alles zentrieren</string>
+    <string name="board_zoom">Board-Zoom</string>
+    <string name="grid_paper">Kariert</string>
+    <string name="minimap">Minimap</string>
+    <string name="clear_board">Board leeren</string>
+    <string name="clear_board_confirm">Alle Striche auf diesem Board dauerhaft löschen?</string>
+    <string name="export">Exportieren</string>
+    <string name="export_whole">Ganzes Board exportieren</string>
+    <string name="export_area">Ausschnitt exportieren</string>
+    <string name="area_hint">Ziehe ein Rechteck auf.</string>
+    <string name="export_format">Dateiformat wählen</string>
+    <string name="format_pdf">PDF</string>
+    <string name="format_png">PNG-Bild</string>
+    <string name="export_saved">Export gespeichert.</string>
+    <string name="export_failed">Der Export konnte nicht gespeichert werden.</string>
+    <string name="temporary_surface">Flüchtige Schreibfläche</string>
+    <string name="lined_paper">Liniert</string>
+    <string name="paper_pattern">Papiermuster</string>
+    <string name="paper_spacing">Linienabstand</string>
+    <string name="paper_spacing_value">Linienabstand %1$d</string>
+    <string name="markers">Marker</string>
+    <string name="add_marker">Marker setzen</string>
+    <string name="marker_name">Beschriftung</string>
+    <string name="marker_name_required">Gib eine Beschriftung ein.</string>
+    <string name="no_markers">Halte eine Stelle auf dem Board gedrückt, um einen Marker zu setzen.</string>
 </resources>

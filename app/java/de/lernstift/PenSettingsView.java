@@ -2,10 +2,12 @@ package de.lernstift;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
+import android.widget.CheckBox;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -25,11 +27,12 @@ final class PenSettingsView extends LinearLayout {
     private final InkView ink;
     private final TextView widthLabel;
     private final SeekBar slider;
+    private final CheckBox penOnly;
     private Context localized;
     private int colorIndex;
     private int width;
 
-    PenSettingsView(Context context, InkView ink, Context localized) {
+    PenSettingsView(Context context, InkView ink, Context localized, Runnable onPenOnlyChanged) {
         super(context);
         this.ink = ink;
         preferences = context.getSharedPreferences("pen", Context.MODE_PRIVATE);
@@ -75,8 +78,27 @@ final class PenSettingsView extends LinearLayout {
             }
         });
         addView(slider, new LayoutParams(LayoutParams.MATCH_PARENT, dp(44)));
+        penOnly = addOption();
+        penOnly.setChecked(preferences.getBoolean("pen_only", true));
+        penOnly.setOnClickListener(view -> {
+            preferences.edit().putBoolean("pen_only", penOnly.isChecked()).apply();
+            onPenOnlyChanged.run();
+        });
         updateLanguage(localized);
         applyStyle();
+    }
+
+    private CheckBox addOption() {
+        CheckBox option = new CheckBox(getContext());
+        option.setTextColor(Color.BLACK);
+        option.setButtonTintList(ColorStateList.valueOf(Color.BLACK));
+        option.setMinHeight(dp(44));
+        addView(option, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        return option;
+    }
+
+    boolean isPenOnly() {
+        return penOnly.isChecked();
     }
 
     private ImageButton createSwatch(int index) {
@@ -116,6 +138,7 @@ final class PenSettingsView extends LinearLayout {
             swatches[index].setTooltipText(name);
         }
         slider.setContentDescription(localized.getText(R.string.stroke_width));
+        penOnly.setText(localized.getText(R.string.pen_only));
         updateWidthLabel();
     }
 

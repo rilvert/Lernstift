@@ -16,6 +16,7 @@ import de.lernstift.overlay.R;
 public final class MainActivity extends Activity {
     private TextView help;
     private Button startButton;
+    private Button boardsButton;
     private Button languageButton;
 
     @Override
@@ -41,8 +42,13 @@ public final class MainActivity extends Activity {
         layout.addView(help);
 
         startButton = new Button(this);
-        startButton.setOnClickListener(view -> startOverlay());
+        startButton.setOnClickListener(view -> startOverlay(false));
         layout.addView(startButton, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        boardsButton = new Button(this);
+        boardsButton.setOnClickListener(view -> startOverlay(true));
+        layout.addView(boardsButton, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         languageButton = new Button(this);
@@ -65,10 +71,11 @@ public final class MainActivity extends Activity {
         help.setText(localized.getText(R.string.launcher_help));
         startButton.setText(localized.getText(Settings.canDrawOverlays(this)
                 ? R.string.start_overlay : R.string.allow_overlay));
+        boardsButton.setText(localized.getText(R.string.boards));
         languageButton.setText(localized.getText(R.string.switch_language));
     }
 
-    private void startOverlay() {
+    private void startOverlay(boolean openBoards) {
         if (!Settings.canDrawOverlays(this)) {
             Intent settings = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.fromParts("package", getPackageName(), null));
@@ -76,7 +83,11 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        startForegroundService(new Intent(this, OverlayService.class));
+        Intent service = new Intent(this, OverlayService.class);
+        if (openBoards) {
+            service.setAction(OverlayService.OPEN_BOARDS);
+        }
+        startForegroundService(service);
         finish();
     }
 }

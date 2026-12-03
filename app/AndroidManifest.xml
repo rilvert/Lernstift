@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="de.lernstift.overlay"
-    android:versionCode="10"
-    android:versionName="1.8.1">
+    android:versionCode="15"
+    android:versionName="1.9.4">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <permission android:name="de.lernstift.overlay.INTERNAL" android:protectionLevel="signature" />
+    <uses-permission android:name="de.lernstift.overlay.INTERNAL" />
 
     <application
         android:allowBackup="false"
@@ -19,6 +21,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name="de.lernstift.BoardExportActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service
             android:name="de.lernstift.OverlayService"
             android:exported="false"
